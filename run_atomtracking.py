@@ -1,16 +1,62 @@
-"""Run AtomTracking(Enhanced).py over many rows of a reactions CSV.
+"""============================================================================
+                    BATCH RUNNER FOR AtomTracking(Enhanced).py
+===============================================================================
 
-Examples (PowerShell):
+DESCRIPTION:
+AtomTracking(Enhanced).py processes one reaction (one row) per run. This
+script runs it for many rows of the same reactions CSV, one after another or
+several at the same time, and collects every result in one output file.
 
-    # every row, one at a time
-    python run_atomtracking.py inputfile.csv -o outputfile.csv
+COMMAND LINE USAGE:
+python run_atomtracking.py INPUT.csv -o OUTPUT.csv [--rows SPEC] [--jobs N] [-- OPTIONS]
 
-    # rows 0-99 and 250, 4 at a time, removing static cofactors
-    python run_atomtracking.py inputfile.csv -o outputfile.csv --rows 0-99,250 --jobs 4 -- --static_cofactors
+Required Arguments:
+  INPUT.csv              : Reactions CSV ('id' and 'reaction' columns), a name or path
+  -o, --output FILE      : Output CSV for the tracking results
 
-Anything after ``--`` is passed unchanged to AtomTracking(Enhanced).py.
-Each row's console output goes to ``logs/row_<index>.log`` next to the output file.
-"""
+Optional Arguments:
+  --rows SPEC            : Which rows to run: 'all' (default) or indices and
+                           ranges, e.g. 0-99,150,200-210. Rows are counted from 0
+                           and do not include the header line.
+  --jobs N               : How many rows run at the same time (default 1).
+                           Each job loads its own RXNMapper model, so 2-4 is
+                           sensible on a laptop.
+  -- OPTIONS             : Everything after '--' is passed unchanged to
+                           AtomTracking(Enhanced).py, e.g.
+                           -- --static_cofactors --dynamic_cofactors
+                           -- --highest_CCC --visualize
+
+EXAMPLES (PowerShell):
+  # every row, one at a time
+  python run_atomtracking.py inputfile.csv -o outputfile.csv
+
+  # rows 0-99 and 250, 4 at a time, removing static cofactors
+  python run_atomtracking.py inputfile.csv -o outputfile.csv --rows 0-99,250 --jobs 4 -- --static_cofactors
+
+Use a Python environment that has rxnmapper installed (e.g. the miniconda
+base environment); the same Python is used to run AtomTracking(Enhanced).py.
+
+REQUIREMENTS:
+- AtomTracking(Enhanced).py must be in the same folder as this script.
+- CBRdb_C.csv must be findable by AtomTracking(Enhanced).py: in the current
+  working folder, or in the script folder or up to two folders above it.
+
+OUTPUT FILES (all in the folder of OUTPUT.csv):
+- OUTPUT.csv            : Successful tracking results from every row
+- Error Reactions.csv   : Reactions where mapping or tracking failed
+- logs/row_<index>.log  : Full console output of each row's run
+- Reactions Visualizations/ : Only with -- --visualize
+
+PROGRESS AND FAILURES:
+One line is printed per finished row. A row that exits with a non-zero code
+(a Python error, a missing input file, a reaction without '<=>', ...) is
+listed at the end as "crashed"; open its log to see why.
+Rows whose mapping or tracking failed are not crashes: they appear in
+Error Reactions.csv. Rows with no usable substrate or product SMILES (e.g.
+all removed as cofactors) also count as "ok" but are written to NEITHER
+output file; their log says "Halting".
+
+============================================================================"""
 
 from __future__ import annotations
 
