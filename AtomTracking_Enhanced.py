@@ -3,10 +3,16 @@
 ===============================================================================
 
 DESCRIPTION:
-This script performs automated atom tracking in chemical reactions using 
-advanced atom mapping algorithms. It identifies specific atoms in substrate 
-molecules and traces their fate through chemical transformations to determine 
+This script performs automated atom tracking in chemical reactions using
+advanced atom mapping algorithms. It identifies specific atoms in substrate
+molecules and traces their fate through chemical transformations to determine
 which product molecules contain the tracked atoms.
+
+It has two modes:
+- COMPOUND ID MODE (default): atom tracking for CBRdb reactions written with
+  compound IDs ("C00031 + C00002 <=> ..."). One reaction (row) per run.
+- SMILES MODE (--smiles): remap-only. Maps whole reactions given as reaction
+  SMILES; no atom tracking. All rows in one run. See SMILES MODE below.
 
 PURPOSE:
 - Track the fate of specific atoms through chemical reactions
@@ -41,31 +47,48 @@ TECHNICAL COMPONENTS:
 
 COMMAND LINE USAGE:
 python "AtomTracking(Enhanced).py" [INPUT.csv] [-o OUTPUT.csv] --row_index <index> [OPTIONS]
+python "AtomTracking(Enhanced).py" INPUT.csv -o OUTPUT.csv --smiles      (remap-only mode)
 
-Each run processes ONE reaction (one row of INPUT.csv). To process many rows,
-use run_atomtracking.py (see BATCH PROCESSING below).
+WHICH SCRIPT TO RUN:
+  Your input                              | What to do                | Script to run
+  ----------------------------------------|---------------------------|------------------------------
+  ONE CBRdb reaction (compound IDs)       | atom tracking             | this script, --row_index N
+  MANY CBRdb reactions (compound IDs)     | atom tracking             | run_atomtracking.py
+  Reaction SMILES (mapped or unmapped)    | remap the whole reaction  | this script, --smiles
+                                          |                           | (NOT run_atomtracking.py)
 
-Example:
+  Why: compound ID mode handles one row per run, so run_atomtracking.py starts
+  it once per row. SMILES mode already processes every row in one run and
+  loads the mapping models only once; going through run_atomtracking.py would
+  reload the models for every row and be much slower.
+
+Example (compound ID mode, one reaction):
 python "AtomTracking(Enhanced).py" inputfile.csv -o outputfile.csv --row_index 0
 
 Note: in PowerShell the script name must be quoted, because of the brackets
-in "AtomTracking(Enhanced).py". Use a Python environment that has rxnmapper
-installed (e.g. the miniconda base environment).
+in "AtomTracking(Enhanced).py". Run it with the "crats" conda environment
+(C:/Users/Reza/miniconda3/envs/crats/python.exe), which has rxnmapper,
+localmapper and DGL; see crats_environment.txt. Adding -W ignore after
+python.exe hides the libraries' deprecation warnings.
 
 Required Arguments:
-  --row_index INT        : Row index of reaction to process
+  --row_index INT        : Row index of reaction to process. Required in compound
+                           ID mode; optional with --smiles (omit it to do all rows)
 
 Optional Arguments:
   INPUT.csv              : Input reactions CSV, a name or path (default: CBRdb_R.csv)
+  --smiles               : Remap-only mode for reaction SMILES (see SMILES MODE below)
+  --smiles_column NAME   : --smiles mode: column holding the reaction SMILES
+  --id_column NAME       : --smiles mode: column holding the reaction ID
   -o, --output FILE      : Output CSV (default: AtomTracking.csv in the script folder);
-                           'Error Reactions.csv' goes in the same folder
-  --static_cofactors     : Remove cofactors using predefined list
-  --dynamic_cofactors    : Remove compounds present on both reaction sides
-  --highest_CCC          : Select substrate with most chiral centers
-  --lowest_CCC           : Select substrate with fewest chiral centers
-  --visualize            : Generate reaction visualization
+                           in compound ID mode 'Error Reactions.csv' goes in the same folder
+  --static_cofactors     : Remove cofactors using predefined list (compound ID mode only)
+  --dynamic_cofactors    : Remove compounds present on both reaction sides (compound ID mode only)
+  --highest_CCC          : Select substrate with most chiral centers (compound ID mode only)
+  --lowest_CCC           : Select substrate with fewest chiral centers (compound ID mode only)
+  --visualize            : Generate reaction visualization (both modes)
 
-INPUT FILES:
+INPUT FILES (compound ID mode; for SMILES mode see SMILES MODE below):
 - INPUT.csv             : Reaction equations to process (default CBRdb_R.csv).
                           Needs 'id' and 'reaction' columns; reactions are written
                           with compound IDs, e.g. "C00031 + C00002 <=> C00092 + C00008".
@@ -77,7 +100,7 @@ Where input files are looked for: a full path is used as given; a bare file
 name is looked for in the current working folder, then in the script folder
 and up to two folders above it.
 
-OUTPUT FILES:
+OUTPUT FILES (compound ID mode; for SMILES mode see SMILES MODE below):
 - OUTPUT.csv            : Successful tracking results (-o; default AtomTracking.csv
                           in the script folder). A relative -o path is relative to
                           the current working folder. Rows are appended and kept
@@ -87,7 +110,7 @@ OUTPUT FILES:
 - Reactions Visualizations/<reaction_id>.png : only with --visualize, in the same
                           folder as OUTPUT.csv
 
-STEP-BY-STEP PROCESS:
+STEP-BY-STEP PROCESS (compound ID mode):
 1. Load and validate input files
 2. Parse reaction equation and extract compound IDs
 3. Remove numerical/variable coefficients from equations
@@ -110,8 +133,11 @@ PARALLEL PROCESSING:
 The script is designed for parallel execution across multiple reaction rows.
 File locking ensures safe concurrent writes to output files.
 
-BATCH PROCESSING (run_atomtracking.py, in the same folder):
+BATCH PROCESSING - compound ID mode only (run_atomtracking.py, in the same folder):
   python run_atomtracking.py INPUT.csv -o OUTPUT.csv [--rows SPEC] [--jobs N] [-- OPTIONS]
+
+  Starts this script once per selected row (--row_index is filled in for you)
+  and collects all results in OUTPUT.csv. Do not use it for --smiles input.
 
   --rows SPEC   : 'all' (default) or row indices/ranges, e.g. 0-99,150,200-210
   --jobs N      : number of rows processed at the same time (default 1)
@@ -122,6 +148,54 @@ BATCH PROCESSING (run_atomtracking.py, in the same folder):
   python run_atomtracking.py inputfile.csv -o outputfile.csv --rows 0-99 --jobs 4 -- --static_cofactors
 
   Each row's console output is saved to logs/row_<index>.log next to OUTPUT.csv.
+
+SMILES MODE (--smiles): remap whole reactions given as SMILES
+  python "AtomTracking(Enhanced).py" INPUT.csv -o OUTPUT.csv --smiles [--row_index N]
+
+  Use this when INPUT.csv already holds reaction SMILES (mapped or unmapped)
+  instead of CBRdb compound IDs. For each reaction it:
+    1. removes any existing atom-map numbers and a CXSMILES '|...|' suffix,
+    2. moves agents ('r>a>p') onto the reactant side ('r.a>>p'),
+    3. maps the WHOLE reaction (all reactants) with RXNMapper, falling back
+       to localmapper when the reaction is over RXNMapper's 512-token limit.
+  No atom selection/tracking, cofactor filtering or CBRdb_C.csv lookup is done.
+
+  Columns read: the reaction SMILES from --smiles_column, or else the first of
+  unmapped_rxn, unmapped_rxn_no_agents, reaction_smiles, rxn_smiles, smiles,
+  mapped_rxns, reaction; the ID from --id_column, or else reaction_id, id
+  (row number if neither exists). Prefer an 'r>a>p' column (like unmapped_rxn):
+  only then can product_atoms_from_agents be counted.
+
+  Without --row_index every row is processed in this one run, so the mapping
+  models are loaded only once. Run it directly, not through
+  run_atomtracking.py (which would start a new process, and reload the
+  models, for every row). --row_index N maps just that one row.
+
+  Console output: one [PROGRESS] line per reaction (counter, reaction_id,
+  mapper used and, if it failed, the error), plus [INFO] lines only at the
+  start and the end of the run. The detailed per-reaction mapping messages
+  of compound ID mode are switched off.
+
+  OUTPUT.csv columns (one row per reaction, failures included):
+    reaction_id, input_rxn, remapped_rxn, mapper_used,
+    product_atoms_unmapped  : heavy product atoms left without a map number
+                              (e.g. a reaction mapped by localmapper whose reactants
+                              cannot supply every product atom)
+    duplicate_product_maps  : map numbers used more than once in the products
+    product_atoms_from_agents : heavy product atoms mapped to a solvent/reagent
+                              (agent) atom. Non-zero means the mapper "borrowed"
+                              agent atoms because the reactants as written could
+                              not supply the product (e.g. a reagent that reacted
+                              twice is listed once); treat those mappings as
+                              unreliable.
+    remap_error             : why a reaction could not be mapped (blank if it was)
+
+  Re-running with the same -o file skips reaction_ids already in it, so an
+  interrupted run can simply be started again. The -o file must be a new file
+  or an earlier --smiles output.
+
+  Example (PowerShell):
+  & C:/Users/Reza/miniconda3/envs/crats/python.exe -W ignore "AtomTracking(Enhanced).py" Problematic_Unmapped_rxns.csv -o Problematic_Remapped.csv --smiles
 
 ============================================================================"""
 
@@ -230,6 +304,16 @@ def remove_atom_map_numbers(mol):
         atom.SetAtomMapNum(0)
     return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
 
+# In --smiles mode the per-reaction mapping messages ([INFO], and the mapping
+# [WARNING]/[ERROR] lines) are switched off; the one-line [PROGRESS] message per
+# reaction, which includes the mapper used and any error, is printed instead.
+QUIET_PER_REACTION = False
+
+def info(message):
+    """Print a per-reaction message unless QUIET_PER_REACTION is set."""
+    if not QUIET_PER_REACTION:
+        print(message)
+
 def visualize_mapped_rxn(mapped_rxn_smiles, reaction_id, save_images=False):
     """
     Visualize the mapped reaction SMILES. If save_images is True, saves the image
@@ -248,7 +332,7 @@ def visualize_mapped_rxn(mapped_rxn_smiles, reaction_id, save_images=False):
         plt.tight_layout()
         plt.savefig(img_path, dpi=300, bbox_inches='tight')
         plt.close()
-        print(f"[INFO] Saved reaction visualization to {img_path}")
+        info(f"[INFO] Saved reaction visualization to {img_path}")
     except Exception as e:
         print(f"[ERROR] Could not visualize reaction {reaction_id}: {e}")
 
@@ -316,7 +400,20 @@ parser.add_argument('reactions_file', nargs='?', default='CBRdb_R.csv',
 parser.add_argument('-o', '--output', default=None,
                     help="Output CSV for tracking results. Default: AtomTracking.csv in the script folder. "
                          "'Error Reactions.csv' is written to the same folder.")
-parser.add_argument('--row_index', type=int, required=True)
+parser.add_argument('--row_index', type=int, default=None,
+                    help="Row of INPUT.csv to process. Required in the normal (compound ID) mode. "
+                         "In --smiles mode it is optional: leave it out to remap every row.")
+parser.add_argument('--smiles', action='store_true',
+                    help="Remap-only mode: INPUT.csv holds reaction SMILES. Each whole reaction is "
+                         "(re)mapped with RXNMapper, falling back to localmapper; no atom tracking, "
+                         "cofactor handling or CBRdb_C.csv lookup.")
+parser.add_argument('--smiles_column', default=None,
+                    help="--smiles mode: column with the reaction SMILES. Default: the first of "
+                         "unmapped_rxn_no_agents, unmapped_rxn, reaction_smiles, rxn_smiles, smiles, "
+                         "mapped_rxns, reaction that exists.")
+parser.add_argument('--id_column', default=None,
+                    help="--smiles mode: column with the reaction ID. Default: reaction_id, then id; "
+                         "if neither exists the row number is used.")
 parser.add_argument('--static_cofactors', action='store_true', help='Ignores Cofactors based on a static list')
 parser.add_argument('--dynamic_cofactors', action='store_true', help='Ignores Compounds present on both sides.')
 parser.add_argument('--highest_CCC', action='store_true', help='Select substrate with highest number of chiral centers')
@@ -339,6 +436,250 @@ error_output_file = os.path.join(output_dir, 'Error Reactions.csv')
 lock_file = output_file + '.lock'
 error_lock_file = error_output_file + '.lock'
 
+if not args.smiles and args.row_index is None:
+    parser.error("--row_index is required (it is optional only with --smiles)")
+
+# -------------------- Atom mappers --------------------
+rxn_mapper = RXNMapper()
+
+# Initialize localmapper if available
+local_mapper = None
+if LOCALMAPPER_AVAILABLE:
+    try:
+        local_mapper = localmapper()
+        print("[INFO] localmapper initialized successfully")
+    except Exception as e:
+        print(f"[WARNING] Failed to initialize localmapper: {e}")
+        LOCALMAPPER_AVAILABLE = False
+
+def perform_atom_mapping(reaction_smiles, reaction_id):
+    """
+    Perform atom mapping with RXNMapper first, fallback to localmapper if token limit exceeded.
+    Returns tuple: (mapped_rxn, mapper_used, error_message)
+    """
+    # Try RXNMapper first
+    try:
+        info(f"[INFO] Attempting mapping with RXNMapper for reaction {reaction_id}")
+        mapped_rxn = rxn_mapper.get_attention_guided_atom_maps([reaction_smiles])[0]['mapped_rxn']
+        info(f"[INFO] RXNMapper successful for reaction {reaction_id}")
+        return mapped_rxn, "RXNMapper", None
+    except Exception as e:
+        error_msg = str(e)
+        info(f"[WARNING] RXNMapper failed for reaction {reaction_id}: {error_msg}")
+
+        # Check if error is due to token limit
+        token_limit_keywords = ["tokens", "token", "512", "should be at most", "token limit", "maximum length"]
+        is_token_limit_error = any(keyword in error_msg.lower() for keyword in token_limit_keywords)
+
+        if is_token_limit_error:
+            info(f"[INFO] Token limit exceeded for reaction {reaction_id}, attempting localmapper fallback")
+
+            if LOCALMAPPER_AVAILABLE and local_mapper is not None:
+                try:
+                    info(f"[INFO] Attempting mapping with localmapper for reaction {reaction_id}")
+                    mapped_rxn = local_mapper.get_atom_map(reaction_smiles)
+                    info(f"[INFO] localmapper successful for reaction {reaction_id}")
+                    return mapped_rxn, "localmapper_fallback", None
+                except Exception as local_e:
+                    local_error_msg = str(local_e)
+                    info(f"[ERROR] localmapper also failed for reaction {reaction_id}: {local_error_msg}")
+                    return None, "both_failed", f"RXNMapper: {error_msg}; localmapper: {local_error_msg}"
+            else:
+                info(f"[ERROR] localmapper not available for fallback")
+                return None, "rxnmapper_failed_no_fallback", f"RXNMapper: {error_msg}; localmapper not available"
+        else:
+            # For non-token-limit errors, don't try localmapper
+            info(f"[ERROR] RXNMapper failed with non-token-limit error: {error_msg}")
+            return None, "rxnmapper_failed_other", error_msg
+
+
+# -------------------- SMILES (remap-only) mode --------------------
+# 'r>a>p' columns come first so we know which molecules were agents
+SMILES_COLUMN_CANDIDATES = ['unmapped_rxn', 'unmapped_rxn_no_agents', 'reaction_smiles',
+                            'rxn_smiles', 'smiles', 'mapped_rxns', 'reaction']
+ID_COLUMN_CANDIDATES = ['reaction_id', 'id']
+SMILES_FIELDS = ['reaction_id', 'input_rxn', 'remapped_rxn', 'mapper_used',
+                 'product_atoms_unmapped', 'duplicate_product_maps',
+                 'product_atoms_from_agents', 'remap_error']
+
+def canonical_fragments(side):
+    """Set of canonical, map-free SMILES of the molecules on one side of a reaction."""
+    out = set()
+    for frag in side.split('.'):
+        mol = Chem.MolFromSmiles(frag) if frag else None
+        if mol is None:
+            continue
+        for atom in mol.GetAtoms():
+            atom.SetAtomMapNum(0)
+        out.add(Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True))
+    return out
+
+def agent_molecules(rxn):
+    """Canonical SMILES of molecules listed only as agents (middle part of 'r>a>p')."""
+    parts = str(rxn).strip().split()[0].split('>') if str(rxn).strip() else []
+    if len(parts) != 3 or not parts[1]:
+        return set()
+    return canonical_fragments(parts[1]) - canonical_fragments(parts[0])
+
+def prepare_reaction_smiles(rxn):
+    """
+    Turn a reaction SMILES (mapped or not, 'r>a>p' or 'r>>p', optional CXSMILES
+    '|...|' suffix) into unmapped 'reactants>>products', with agents moved to the
+    reactant side. Chiral tags and double-bond geometry are kept.
+    """
+    text = str(rxn).strip()
+    if not text or text.upper() in ('NULL', 'NAN', 'NONE'):
+        raise ValueError("empty reaction")
+    text = text.split()[0]
+    parts = text.split('>')
+    if len(parts) != 3:
+        raise ValueError(f"not a reaction SMILES: {text[:80]!r}")
+
+    def clean(side):
+        if not side:
+            return ''
+        mol = Chem.MolFromSmiles(side)
+        if mol is None:
+            raise ValueError(f"could not parse SMILES: {side[:80]!r}")
+        for atom in mol.GetAtoms():
+            atom.SetAtomMapNum(0)
+        return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+
+    reactants, agents, products = (clean(s) for s in parts)
+    left = '.'.join(s for s in (reactants, agents) if s)
+    if not left or not products:
+        raise ValueError("reaction has no reactants or no products")
+    return f"{left}>>{products}"
+
+def check_mapped_products(mapped_rxn, agents):
+    """
+    Return (heavy product atoms without a map number,
+            map numbers used more than once in products,
+            heavy product atoms whose map number comes from an agent molecule).
+    The last one flags mappings that "borrowed" solvent/reagent atoms, which
+    happens when the reactants as written cannot supply every product atom.
+    """
+    parts = mapped_rxn.split('>')
+    mol = Chem.MolFromSmiles(parts[-1])
+    if mol is None:
+        return '', '', ''
+    maps = [a.GetAtomMapNum() for a in mol.GetAtoms() if a.GetAtomMapNum()]
+    unmapped = sum(1 for a in mol.GetAtoms() if a.GetAtomMapNum() == 0 and a.GetAtomicNum() > 1)
+
+    agent_maps = set()
+    if agents:
+        for frag in '.'.join(p for p in parts[:-1] if p).split('.'):
+            fmol = Chem.MolFromSmiles(frag) if frag else None
+            if fmol is None:
+                continue
+            fmaps = {a.GetAtomMapNum() for a in fmol.GetAtoms() if a.GetAtomMapNum()}
+            if canonical_fragments(frag) <= agents:
+                agent_maps |= fmaps
+    from_agents = sum(1 for a in mol.GetAtoms()
+                      if a.GetAtomMapNum() in agent_maps and a.GetAtomicNum() > 1)
+    return unmapped, len(maps) - len(set(maps)), from_agents
+
+def read_done_ids(path):
+    """reaction_ids already in an existing --smiles output file (so a re-run skips them)."""
+    import csv
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return set()
+    with open(path, newline='', encoding='utf-8') as fh:
+        reader = csv.reader(fh)
+        header = next(reader, [])
+        if header != SMILES_FIELDS:
+            print(f"[ERROR] {path} already exists but is not a --smiles output file "
+                  f"(columns: {header[:4]}...). Choose another -o file.")
+            sys.exit(1)
+        return {row[0] for row in reader if row}
+
+def append_smiles_result(record):
+    """Append one result row to the output file (header written if the file is new)."""
+    import csv
+    with FileLock(lock_file, timeout=60):
+        is_new = not os.path.exists(output_file) or os.path.getsize(output_file) == 0
+        with open(output_file, 'a', newline='', encoding='utf-8') as fh:
+            writer = csv.DictWriter(fh, fieldnames=SMILES_FIELDS)
+            if is_new:
+                writer.writeheader()
+            writer.writerow(record)
+
+def remap_one(reaction_id, rxn):
+    record = dict.fromkeys(SMILES_FIELDS, '')
+    record['reaction_id'] = reaction_id
+    record['input_rxn'] = rxn
+    try:
+        prepared = prepare_reaction_smiles(rxn)
+    except Exception as e:
+        record['mapper_used'] = 'not_mapped'
+        record['remap_error'] = f"Input error: {e}"
+        return record
+    mapped, mapper_used, error = perform_atom_mapping(prepared, reaction_id)
+    record['mapper_used'] = mapper_used
+    if mapped:
+        record['remapped_rxn'] = mapped
+        (record['product_atoms_unmapped'], record['duplicate_product_maps'],
+         record['product_atoms_from_agents']) = check_mapped_products(mapped, agent_molecules(rxn))
+        if args.visualize:
+            visualize_mapped_rxn(mapped, reaction_id, save_images=True)
+    else:
+        record['remap_error'] = error or 'mapping failed'
+    return record
+
+def run_smiles_mode():
+    try:
+        path = find_file(reactions_file)
+    except FileNotFoundError as e:
+        print(e)
+        sys.exit(1)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+
+    smiles_col = args.smiles_column or next((c for c in SMILES_COLUMN_CANDIDATES if c in df.columns), None)
+    if smiles_col not in df.columns:
+        print(f"[ERROR] No reaction SMILES column found in {path}. Columns: {list(df.columns)}. "
+              f"Use --smiles_column.")
+        sys.exit(1)
+    id_col = args.id_column or next((c for c in ID_COLUMN_CANDIDATES if c in df.columns), None)
+    if args.id_column and id_col not in df.columns:
+        print(f"[ERROR] --id_column {id_col!r} not in {path}. Columns: {list(df.columns)}")
+        sys.exit(1)
+    print(f"[INFO] SMILES mode: reactions from column '{smiles_col}', IDs from "
+          f"{repr(id_col) if id_col else 'row number'}")
+
+    if args.row_index is not None:
+        if not 0 <= args.row_index < len(df):
+            print(f"Row index {args.row_index} out of bounds.")
+            sys.exit(1)
+        rows = [args.row_index]
+    else:
+        rows = list(range(len(df)))
+
+    done = read_done_ids(output_file)
+    n_ok = n_err = n_skip = 0
+    for k, i in enumerate(rows, 1):
+        reaction_id = df.at[i, id_col] if id_col else str(i)
+        if reaction_id in done:
+            n_skip += 1
+            continue
+        record = remap_one(reaction_id, df.at[i, smiles_col])
+        append_smiles_result(record)
+        if record['remap_error']:
+            n_err += 1
+        else:
+            n_ok += 1
+        print(f"[PROGRESS] {k}/{len(rows)} {reaction_id}: "
+              f"{record['mapper_used']}{' - ' + record['remap_error'][:80] if record['remap_error'] else ''}")
+
+    if n_skip:
+        print(f"[INFO] Skipped {n_skip} reaction(s) already in {output_file}")
+    print(f"[INFO] SMILES mode finished: {n_ok} remapped, {n_err} failed -> {output_file}")
+
+if args.smiles:
+    QUIET_PER_REACTION = True
+    run_smiles_mode()
+    sys.exit(0)
+
+# -------------------- Compound ID mode: load input files --------------------
 try:
     reactions_file_path = find_file(reactions_file)
     molecule_ref_path = find_file(molecule_reference_file)
@@ -374,58 +715,6 @@ def lookup_compound_id(canonical_smiles):
 selected_row = df_input_reactions.iloc[args.row_index]
 selected_id = selected_row['id']
 raw_reaction = selected_row['reaction']
-
-rxn_mapper = RXNMapper()
-
-# Initialize localmapper if available
-local_mapper = None
-if LOCALMAPPER_AVAILABLE:
-    try:
-        local_mapper = localmapper()
-        print("[INFO] localmapper initialized successfully")
-    except Exception as e:
-        print(f"[WARNING] Failed to initialize localmapper: {e}")
-        LOCALMAPPER_AVAILABLE = False
-
-def perform_atom_mapping(reaction_smiles, reaction_id):
-    """
-    Perform atom mapping with RXNMapper first, fallback to localmapper if token limit exceeded.
-    Returns tuple: (mapped_rxn, mapper_used, error_message)
-    """
-    # Try RXNMapper first
-    try:
-        print(f"[INFO] Attempting mapping with RXNMapper for reaction {reaction_id}")
-        mapped_rxn = rxn_mapper.get_attention_guided_atom_maps([reaction_smiles])[0]['mapped_rxn']
-        print(f"[INFO] RXNMapper successful for reaction {reaction_id}")
-        return mapped_rxn, "RXNMapper", None
-    except Exception as e:
-        error_msg = str(e)
-        print(f"[WARNING] RXNMapper failed for reaction {reaction_id}: {error_msg}")
-        
-        # Check if error is due to token limit
-        token_limit_keywords = ["tokens", "token", "512", "should be at most", "token limit", "maximum length"]
-        is_token_limit_error = any(keyword in error_msg.lower() for keyword in token_limit_keywords)
-        
-        if is_token_limit_error:
-            print(f"[INFO] Token limit exceeded for reaction {reaction_id}, attempting localmapper fallback")
-            
-            if LOCALMAPPER_AVAILABLE and local_mapper is not None:
-                try:
-                    print(f"[INFO] Attempting mapping with localmapper for reaction {reaction_id}")
-                    mapped_rxn = local_mapper.get_atom_map(reaction_smiles)
-                    print(f"[INFO] localmapper successful for reaction {reaction_id}")
-                    return mapped_rxn, "localmapper_fallback", None
-                except Exception as local_e:
-                    local_error_msg = str(local_e)
-                    print(f"[ERROR] localmapper also failed for reaction {reaction_id}: {local_error_msg}")
-                    return None, "both_failed", f"RXNMapper: {error_msg}; localmapper: {local_error_msg}"
-            else:
-                print(f"[ERROR] localmapper not available for fallback")
-                return None, "rxnmapper_failed_no_fallback", f"RXNMapper: {error_msg}; localmapper not available"
-        else:
-            # For non-token-limit errors, don't try localmapper
-            print(f"[ERROR] RXNMapper failed with non-token-limit error: {error_msg}")
-            return None, "rxnmapper_failed_other", error_msg
 
 
 # -------------------Cofactor list--------------------
