@@ -3,9 +3,23 @@
 ===============================================================================
 
 DESCRIPTION:
-AtomTracking(Enhanced).py processes one reaction (one row) per run. This
-script runs it for many rows of the same reactions CSV, one after another or
-several at the same time, and collects every result in one output file.
+In its default COMPOUND ID MODE, AtomTracking(Enhanced).py processes one
+reaction (one row) per run. This script runs it for many rows of the same
+reactions CSV, one after another or several at the same time, and collects
+every result in one output file.
+
+WHEN TO USE THIS SCRIPT:
+  Use it for ATOM TRACKING of MANY CBRdb reactions written with compound IDs,
+  i.e. a CSV with 'id' and 'reaction' columns such as
+      R00001, C00031 + C00002 <=> C00092 + C00008
+
+  Do NOT use it for:
+  - Reaction SMILES (mapped or unmapped), e.g. Problematic_Unmapped_rxns.csv.
+    Run AtomTracking(Enhanced).py directly with --smiles instead:
+        python "AtomTracking(Enhanced).py" INPUT.csv -o OUTPUT.csv --smiles
+    SMILES mode already processes every row in one run and loads the mapping
+    models once; through this runner they would be reloaded for every row.
+  - A single reaction: run AtomTracking(Enhanced).py with --row_index N.
 
 COMMAND LINE USAGE:
 python run_atomtracking.py INPUT.csv -o OUTPUT.csv [--rows SPEC] [--jobs N] [-- OPTIONS]
@@ -33,8 +47,16 @@ EXAMPLES (PowerShell):
   # rows 0-99 and 250, 4 at a time, removing static cofactors
   python run_atomtracking.py inputfile.csv -o outputfile.csv --rows 0-99,250 --jobs 4 -- --static_cofactors
 
-Use a Python environment that has rxnmapper installed (e.g. the miniconda
-base environment); the same Python is used to run AtomTracking(Enhanced).py.
+  # with the crats environment, from the folder that holds CBRdb_C.csv
+  cd "d:/(Python_scripts)/Anoxic lists"
+  & C:/Users/Reza/miniconda3/envs/crats/python.exe -W ignore "d:/(Python_scripts)/CRATS/run_atomtracking.py" CBRdb_R.csv -o results.csv --jobs 2
+
+Run it with the "crats" conda environment
+(C:/Users/Reza/miniconda3/envs/crats/python.exe); the same Python is used to
+run AtomTracking(Enhanced).py. See crats_environment.txt.
+
+If '-- --smiles' is passed, the runner prints a warning (see WHEN TO USE
+THIS SCRIPT) and then carries on, one row per process.
 
 REQUIREMENTS:
 - AtomTracking(Enhanced).py must be in the same folder as this script.
@@ -112,6 +134,12 @@ def main() -> None:
     output_path = os.path.abspath(args.output)
     if not os.path.exists(input_path):
         sys.exit(f"input file not found: {input_path}")
+
+    if "--smiles" in extra:
+        print("[WARNING] --smiles input does not need this runner. Running it here reloads the\n"
+              "          mapping models for every row and is much slower. Instead run:\n"
+              f'          python "{TRACKER}" "{input_path}" -o "{output_path}" --smiles\n'
+              "          Continuing anyway, one row per process.")
 
     rows = parse_rows(args.rows, count_rows(input_path))
     log_dir = os.path.join(os.path.dirname(output_path), "logs")
